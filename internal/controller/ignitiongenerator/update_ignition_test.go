@@ -201,6 +201,20 @@ func TestUpdateIgnitionConfigFiles(t *testing.T) {
 		g.Expect(findFile(out, "/usr/local/bin/dpf-ovs-script.sh").Contents.Source).To(HaveValue(Equal(b64Source("from-config"))))
 	})
 
+	t.Run("nmstate override is written to the target", func(t *testing.T) {
+		g := NewWithT(t)
+		body := "interfaces: []\n"
+		out, log, err := runUpdateIgnition(t, baseTarget(t, nil), map[string]any{"configFiles": []map[string]any{
+			{"path": "/etc/nmstate/br-comm-ch.yml", "raw": body, "permissions": "0644"},
+		}})
+		g.Expect(err).NotTo(HaveOccurred(), log)
+		g.Expect(ignition.ValidateConfig(out)).To(Succeed())
+		f := findFile(out, "/etc/nmstate/br-comm-ch.yml")
+		g.Expect(f).NotTo(BeNil())
+		g.Expect(f.Contents.Source).To(HaveValue(Equal(b64Source(body))))
+		g.Expect(f.Mode).To(HaveValue(Equal(0644)))
+	})
+
 	for name, cf := range map[string]map[string]any{
 		"invalid permissions": {"path": "/etc/x", "raw": "x", "permissions": "abc"},
 		"missing raw":         {"path": "/etc/x"},
