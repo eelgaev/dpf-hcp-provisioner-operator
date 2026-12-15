@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
-	"net/url"
 	"text/template"
 
 	"github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/internal/ignition/content"
@@ -33,16 +32,6 @@ func NewProvider(zeroTrust bool) *content.EmbeddedProvider {
 				Path:          "/etc/mellanox/mlnx-ovs.conf",
 				Mode:          0644,
 				ContentSource: f("mlnx-ovs.conf"),
-			},
-			{
-				Path:          "/etc/NetworkManager/system-connections/pf0vf0.nmconnection",
-				Mode:          0600,
-				ContentSource: "data:text/plain," + url.QueryEscape(string(f("pf0vf0.nmconnection"))),
-			},
-			{
-				Path:          "/etc/NetworkManager/system-connections/br-comm-ch.nmconnection",
-				Mode:          0600,
-				ContentSource: f("br-comm-ch.nmconnection"),
 			},
 			{
 				Path:          "/etc/crio/crio.conf.d/99-ulimits.conf",
