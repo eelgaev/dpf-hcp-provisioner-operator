@@ -7,8 +7,9 @@ import (
 )
 
 func paths(p *content.EmbeddedProvider) []string {
-	var out []string
-	for _, f := range p.GetFiles() {
+	files := p.GetFiles()
+	out := make([]string, 0, len(files))
+	for _, f := range files {
 		out = append(out, f.Path)
 	}
 	return out
@@ -18,7 +19,7 @@ func TestHostTrustedDHCPProfiles(t *testing.T) {
 	hostTrusted := paths(NewProvider(false))
 	want := map[string]bool{
 		"/etc/NetworkManager/system-connections/br-comm-ch.nmconnection": false,
-		"/etc/NetworkManager/system-connections/pf0vf0.nmconnection":    false,
+		"/etc/NetworkManager/system-connections/pf0vf0.nmconnection":     false,
 	}
 	for _, p := range hostTrusted {
 		if _, ok := want[p]; ok {
