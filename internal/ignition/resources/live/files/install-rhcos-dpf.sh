@@ -221,8 +221,8 @@ install_rhcos() {
     done
 
     local install_args=(--append-karg "$KERNEL_PARAMETERS" --ignition-file "$IGNITION_FILE" --offline)
-    if compgen -G "/etc/nmstate/*.yml" >/dev/null; then
-        log "INFO: static nmstate override present; copying live network to target"
+    if [ -f /run/dpf-static-nmstate ]; then
+        log "INFO: static nmstate override applied; copying live network to target"
         install_args+=(--copy-network)
     fi
 

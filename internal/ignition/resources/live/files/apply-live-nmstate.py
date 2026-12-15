@@ -5,6 +5,9 @@ The DPUFlavorTemplate carries one or more configFiles under /etc/nmstate/.
 DPF renders the per-DPU flavor into /etc/dpf/dpuflavor.yaml. This script
 writes those files and runs `nmstatectl service` before the install, leaving
 the default DHCP NM connections in place when no static file is present.
+
+nmstate renames applied files to *.applied, so a success marker is written
+for the install script to decide whether to copy the live network.
 """
 
 import os
@@ -17,11 +20,21 @@ FLAVOR = os.environ.get("DPU_FLAVOR_PATH", "/etc/dpf/dpuflavor.yaml")
 NMSTATE_DIR = os.environ.get("NMSTATE_DIR", "/etc/nmstate")
 NMSTATECTL = os.environ.get("NMSTATECTL", "/usr/bin/nmstatectl")
 KEYFILE_DIR = os.environ.get("NM_KEYFILE_DIR", "/etc/NetworkManager/system-connections")
+MARKER = os.environ.get("DPF_STATIC_MARKER", "/run/dpf-static-nmstate")
 
-PREFIX = NMSTATE_DIR.rstrip("/") + "/"
+PREFIX = os.path.normpath(NMSTATE_DIR) + "/"
+
+
+def clear_marker() -> None:
+    try:
+        os.remove(MARKER)
+    except FileNotFoundError:
+        pass
 
 
 def main() -> int:
+    clear_marker()
+
     try:
         with open(FLAVOR, encoding="utf-8") as f:
             flavor = yaml.safe_load(f) or {}
@@ -29,25 +42,25 @@ def main() -> int:
         print(f"no flavor at {FLAVOR}; keeping DHCP")
         return 0
 
-    config_files = (flavor.get("spec") or {}).get("configFiles") or []
-    static = [
-        cf for cf in config_files
-        if cf.get("path", "").startswith(PREFIX)
-        and cf.get("type", "cloud-init") == "cloud-init"
-    ]
+    static = []
+    for cf in (flavor.get("spec") or {}).get("configFiles") or []:
+        if cf.get("type", "cloud-init") != "cloud-init":
+            continue
+        path = os.path.normpath(cf.get("path", ""))
+        if path.startswith(PREFIX) and path.endswith(".yml"):
+            static.append((path, cf.get("raw")))
     if not static:
         print("no static nmstate override; keeping DHCP")
         return 0
 
     os.makedirs(NMSTATE_DIR, exist_ok=True)
-    for cf in static:
-        path = cf["path"]
-        if cf.get("raw") is None:
+    for path, raw in static:
+        if raw is None:
             print(f"config file {path} has no raw content", file=sys.stderr)
             return 1
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            f.write(cf["raw"])
+            f.write(raw)
         print(f"wrote {path}")
 
     result = subprocess.run([NMSTATECTL, "service"], text=True,
@@ -69,6 +82,11 @@ def main() -> int:
         print("multiple br-comm-ch connection profiles; refusing to continue",
               file=sys.stderr)
         return 1
+
+    os.makedirs(os.path.dirname(MARKER), exist_ok=True)
+    with open(MARKER, "w", encoding="utf-8") as f:
+        f.write("\n".join(path for path, _ in static) + "\n")
+    print(f"static nmstate applied; marker {MARKER}")
     return 0
 
 

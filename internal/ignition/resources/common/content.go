@@ -69,23 +69,27 @@ func NewProvider(isZeroTrust bool) *content.EmbeddedProvider {
 		},
 	}
 
-	if !isZeroTrust {
-		files = append(files,
-			content.FileDefinition{
-				Path:          "/etc/NetworkManager/system-connections/br-comm-ch.nmconnection",
-				Mode:          0600,
-				ContentSource: f("br-comm-ch.nmconnection"),
-			},
-			content.FileDefinition{
-				Path:          "/etc/NetworkManager/system-connections/pf0vf0.nmconnection",
-				Mode:          0600,
-				ContentSource: "data:text/plain," + url.QueryEscape(string(f("pf0vf0.nmconnection"))),
-			},
-		)
-	}
-
 	return &content.EmbeddedProvider{
 		Files:     files,
 		SystemdFS: &systemdFS,
+	}
+}
+
+// NetworkProfiles returns the host-trusted DHCP comm-channel NM profiles.
+// The target uses them in both modes; the live ignition adds them for
+// host-trusted installs.
+func NetworkProfiles() []content.FileDefinition {
+	f := func(name string) []byte { return content.EmbedFile(filesFS, "files/"+name) }
+	return []content.FileDefinition{
+		{
+			Path:          "/etc/NetworkManager/system-connections/br-comm-ch.nmconnection",
+			Mode:          0600,
+			ContentSource: f("br-comm-ch.nmconnection"),
+		},
+		{
+			Path:          "/etc/NetworkManager/system-connections/pf0vf0.nmconnection",
+			Mode:          0600,
+			ContentSource: "data:text/plain," + url.QueryEscape(string(f("pf0vf0.nmconnection"))),
+		},
 	}
 }

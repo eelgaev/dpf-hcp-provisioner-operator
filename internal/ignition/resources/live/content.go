@@ -4,6 +4,7 @@ import (
 	"embed"
 
 	"github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/internal/ignition/content"
+	"github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/internal/ignition/resources/common"
 )
 
 //go:embed files/*
@@ -76,6 +77,10 @@ func NewProvider(zeroTrust, bootstrapKubeconfig, bfbRegistryURLTemplate, caTrust
 			Mode:          0644,
 			ContentSource: "data:;base64,{{ .DPUFlavorYAML | b64enc }}",
 		},
+	}
+
+	if !zeroTrust {
+		files = append(files, common.NetworkProfiles()...)
 	}
 
 	if caTrustBundleTemplate {

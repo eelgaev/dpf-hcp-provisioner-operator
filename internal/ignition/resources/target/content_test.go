@@ -29,6 +29,24 @@ func TestTarget(t *testing.T) {
 	RunSpecs(t, "Target Suite")
 }
 
+func TestTargetProviderKeepsNetworkProfilesInBothModes(t *testing.T) {
+	want := []string{
+		"/etc/NetworkManager/system-connections/br-comm-ch.nmconnection",
+		"/etc/NetworkManager/system-connections/pf0vf0.nmconnection",
+	}
+	for _, zeroTrust := range []bool{false, true} {
+		found := map[string]bool{}
+		for _, f := range NewProvider(zeroTrust).GetFiles() {
+			found[f.Path] = true
+		}
+		for _, path := range want {
+			if !found[path] {
+				t.Errorf("target provider (zeroTrust=%v) missing %s", zeroTrust, path)
+			}
+		}
+	}
+}
+
 var _ = Describe("RenderDPUAgentServiceUnit", func() {
 	It("should return the dpu-agent.service unit name", func() {
 		name, contents, err := RenderDPUAgentServiceUnit(false, false, false)

@@ -7,6 +7,7 @@ import (
 	"text/template"
 
 	"github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/internal/ignition/content"
+	"github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/internal/ignition/resources/common"
 )
 
 //go:embed files/*
@@ -126,6 +127,8 @@ func NewProvider(zeroTrust bool) *content.EmbeddedProvider {
 		},
 		SystemdFS: &systemdFS,
 	}
+
+	p.Files = append(p.Files, common.NetworkProfiles()...)
 
 	if zeroTrust {
 		p.SkipUnits = []string{"pf-monitor.service", "report-machineosurl.service"}
