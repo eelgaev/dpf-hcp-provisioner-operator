@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply DPF static nmstate network override
+After=systemd-udev-settle.service NetworkManager.service
+Wants=NetworkManager.service
+Before=install-rhcos-dpf.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/apply-live-nmstate.py
+
+[Install]
+WantedBy=multi-user.target

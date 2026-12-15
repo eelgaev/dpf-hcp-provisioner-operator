@@ -1,0 +1,91 @@
+package live
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Runs apply-live-nmstate.py with the repo's yaml-stub pattern so the test
+// works without PyYAML; the flavor is JSON, which is valid YAML.
+const applyNMStateHarness = `
+import json, runpy, sys, types
+try:
+    import yaml
+except ImportError:
+    sys.modules['yaml'] = types.SimpleNamespace(safe_load=lambda f: json.loads(f.read()))
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name='__main__')
+`
+
+func TestApplyLiveNMState(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal("python3 is required to test the live nmstate applier")
+	}
+
+	dir := t.TempDir()
+	nmstateDir := filepath.Join(dir, "nmstate")
+	flavor := filepath.Join(dir, "dpuflavor.json")
+	flavorBody := `{"spec":{"configFiles":[{"path":"` + nmstateDir + `/br-comm-ch.yml","raw":"interfaces: []\n"}]}}`
+	if err := os.WriteFile(flavor, []byte(flavorBody), 0644); err != nil {
+		t.Fatal(err)
+	}
+	keyfileDir := filepath.Join(dir, "keyfiles")
+	if err := os.MkdirAll(keyfileDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(dir, "nmstatectl")
+	log := filepath.Join(dir, "nmstatectl.log")
+	stubBody := "#!/bin/sh\necho \"$@\" > " + log + "\ntouch " + filepath.Join(keyfileDir, "br-comm-ch.nmconnection") + "\n"
+	if err := os.WriteFile(stub, []byte(stubBody), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(python, "-c", applyNMStateHarness, "files/apply-live-nmstate.py")
+	cmd.Env = append(os.Environ(),
+		"DPU_FLAVOR_PATH="+flavor,
+		"NMSTATE_DIR="+nmstateDir,
+		"NMSTATECTL="+stub,
+		"NM_KEYFILE_DIR="+keyfileDir,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(nmstateDir, "br-comm-ch.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "interfaces: []") {
+		t.Fatalf("unexpected nmstate file: %s", got)
+	}
+	if b, err := os.ReadFile(log); err != nil || !strings.Contains(string(b), "service") {
+		t.Fatalf("nmstatectl not invoked with service: %v %s", err, b)
+	}
+}
+
+func TestLiveProviderHasNMStateService(t *testing.T) {
+	p := NewProvider(false, false, false, false)
+	var found bool
+	for _, f := range p.GetFiles() {
+		if f.Path == "/usr/local/bin/apply-live-nmstate.py" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("live provider missing apply-live-nmstate.py")
+	}
+	units, err := p.GetSystemdUnits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units {
+		if u.Name == "pre-network-manager-config.service" {
+			return
+		}
+	}
+	t.Fatal("live provider missing pre-network-manager-config.service")
+}

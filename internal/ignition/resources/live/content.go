@@ -66,6 +66,11 @@ func NewProvider(zeroTrust, bootstrapKubeconfig, bfbRegistryURLTemplate, caTrust
 			ContentSource: f("update_ignition.py"),
 		},
 		{
+			Path:          "/usr/local/bin/apply-live-nmstate.py",
+			Mode:          0755,
+			ContentSource: f("apply-live-nmstate.py"),
+		},
+		{
 			// DPF renders the per-DPU flavor into the bf.cfg template.
 			Path:          "/etc/dpf/dpuflavor.yaml",
 			Mode:          0644,
