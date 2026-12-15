@@ -220,10 +220,13 @@ install_rhcos() {
         esac
     done
 
-    coreos-installer install "$BLOCK_DEVICE" \
-        --append-karg "$KERNEL_PARAMETERS" \
-        --ignition-file "$IGNITION_FILE" \
-        --offline
+    local install_args=(--append-karg "$KERNEL_PARAMETERS" --ignition-file "$IGNITION_FILE" --offline)
+    if compgen -G "/etc/nmstate/*.yml" >/dev/null; then
+        log "INFO: static nmstate override present; copying live network to target"
+        install_args+=(--copy-network)
+    fi
+
+    coreos-installer install "$BLOCK_DEVICE" "${install_args[@]}"
 
     if [ $? -ne 0 ]; then
         error "RHCOSInstallation" "Failed to install Red Hat CoreOS."

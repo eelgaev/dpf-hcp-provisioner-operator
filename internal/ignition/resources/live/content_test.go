@@ -89,3 +89,17 @@ func TestLiveProviderHasNMStateService(t *testing.T) {
 	}
 	t.Fatal("live provider missing pre-network-manager-config.service")
 }
+
+func TestInstallCopiesNetworkOnlyWithStaticNMState(t *testing.T) {
+	b, err := os.ReadFile("files/install-rhcos-dpf.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(b)
+	if !strings.Contains(script, `compgen -G "/etc/nmstate/*.yml"`) {
+		t.Fatal("install script must detect the static nmstate file")
+	}
+	if !strings.Contains(script, "--copy-network") {
+		t.Fatal("install script must pass --copy-network")
+	}
+}
