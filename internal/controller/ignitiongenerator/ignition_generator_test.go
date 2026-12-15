@@ -653,7 +653,7 @@ var _ = Describe("buildLiveIgnition", func() {
 	It("should produce live ignition with embedded target at /var/target.ign", func() {
 		targetIgnition := ignition.NewEmptyIgnition("3.4.0")
 		hcpJSON, _ := json.Marshal(ignition.NewEmptyIgnition("3.4.0"))
-		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false)
+		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false, 1500)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Ignition.Version).To(Equal(testIgnitionVersion))
 
@@ -694,12 +694,34 @@ var _ = Describe("buildLiveIgnition", func() {
 		Expect(flavorFile.Contents.Compression).To(BeNil(), "DPF must substitute the template before decoding")
 	})
 
+	It("adds the control-plane MTU to the live pf0vf0 profile", func() {
+		targetIgnition := ignition.NewEmptyIgnition("3.4.0")
+		hcpJSON, _ := json.Marshal(ignition.NewEmptyIgnition("3.4.0"))
+		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false, 9000)
+		Expect(err).NotTo(HaveOccurred())
+
+		var found bool
+		for _, f := range result.Storage.Files {
+			if strings.HasSuffix(f.Path, "/etc/NetworkManager/system-connections/pf0vf0.nmconnection") {
+				found = true
+				source := *f.Contents.Source
+				if strings.HasPrefix(source, "data:text/plain,") {
+					decoded, decodeErr := url.QueryUnescape(strings.TrimPrefix(source, "data:text/plain,"))
+					Expect(decodeErr).NotTo(HaveOccurred())
+					source = decoded
+				}
+				Expect(source).To(ContainSubstring("mtu=9000"))
+			}
+		}
+		Expect(found).To(BeTrue())
+	})
+
 	DescribeTable("should always embed the bootstrap kubeconfig template",
 		func(zeroTrust bool) {
 			targetIgnition := ignition.NewEmptyIgnition("3.4.0")
 			hcpJSON, err := json.Marshal(ignition.NewEmptyIgnition("3.4.0"))
 			Expect(err).NotTo(HaveOccurred())
-			result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, zeroTrust, true, false, false)
+			result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, zeroTrust, true, false, false, 1500)
 			Expect(err).NotTo(HaveOccurred())
 
 			var kubeconfigs []igntypes.File
@@ -726,7 +748,7 @@ var _ = Describe("buildLiveIgnition", func() {
 		}
 		hcpJSON, _ := json.Marshal(hcpIgnition)
 
-		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false)
+		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false, 1500)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Passwd.Users).To(HaveLen(1))
 		Expect(result.Passwd.Users[0].Name).To(Equal("core"))
@@ -735,7 +757,7 @@ var _ = Describe("buildLiveIgnition", func() {
 	It("should work when HCP ignition has no passwd", func() {
 		targetIgnition := ignition.NewEmptyIgnition("3.4.0")
 		hcpJSON, _ := json.Marshal(ignition.NewEmptyIgnition("3.4.0"))
-		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false)
+		result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, false, false, false, false, 1500)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Passwd.Users).To(BeEmpty())
 	})
@@ -743,7 +765,7 @@ var _ = Describe("buildLiveIgnition", func() {
 	It("should return error for invalid HCP JSON", func() {
 		targetIgnition := ignition.NewEmptyIgnition("3.4.0")
 
-		_, err := ig.buildLiveIgnition(targetIgnition, []byte("invalid"), false, false, false, false)
+		_, err := ig.buildLiveIgnition(targetIgnition, []byte("invalid"), false, false, false, false, 1500)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("failed to parse HCP ignition for passwd"))
 	})
@@ -753,7 +775,7 @@ var _ = Describe("buildLiveIgnition", func() {
 			targetIgnition := ignition.NewEmptyIgnition("3.4.0")
 			hcpJSON, err := json.Marshal(ignition.NewEmptyIgnition("3.4.0"))
 			Expect(err).NotTo(HaveOccurred())
-			result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, zeroTrust, true, bfbRegistryURLTemplate, false)
+			result, err := ig.buildLiveIgnition(targetIgnition, hcpJSON, zeroTrust, true, bfbRegistryURLTemplate, false, 1500)
 			Expect(err).NotTo(HaveOccurred())
 
 			var envFile *igntypes.File

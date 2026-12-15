@@ -283,7 +283,7 @@ func (ig *IgnitionGenerator) generateIgnition(ctx context.Context, cr *provision
 	bfbRegistryURLTemplate := isRedfishInstall(dpfOperatorConfig) && dpfNewerThan26x4
 	// CATrustBundle is unavailable on DPF 26.4 and older, regardless of transport.
 	caTrustBundleTemplate := dpfNewerThan26x4
-	liveIgnition, err := ig.buildLiveIgnition(targetIgnition, hcpIgnitionBytes, zeroTrust, bootstrapKubeconfig, bfbRegistryURLTemplate, caTrustBundleTemplate)
+	liveIgnition, err := ig.buildLiveIgnition(targetIgnition, hcpIgnitionBytes, zeroTrust, bootstrapKubeconfig, bfbRegistryURLTemplate, caTrustBundleTemplate, mtu)
 	if err != nil {
 		return fmt.Errorf("failed to build live ignition: %w", err)
 	}
@@ -663,7 +663,7 @@ func (ig *IgnitionGenerator) buildTargetIgnition(hcpIgnitionBytes []byte, machin
 }
 
 // buildLiveIgnition builds the live ignition with embedded target ignition
-func (ig *IgnitionGenerator) buildLiveIgnition(targetIgnition *igntypes.Config, hcpIgnitionBytes []byte, zeroTrust, bootstrapKubeconfig, bfbRegistryURLTemplate, caTrustBundleTemplate bool) (*igntypes.Config, error) {
+func (ig *IgnitionGenerator) buildLiveIgnition(targetIgnition *igntypes.Config, hcpIgnitionBytes []byte, zeroTrust, bootstrapKubeconfig, bfbRegistryURLTemplate, caTrustBundleTemplate bool, mtu uint16) (*igntypes.Config, error) {
 	// Parse HCP to extract passwd
 	hcpIgnition := &igntypes.Config{}
 	if err := json.Unmarshal(hcpIgnitionBytes, hcpIgnition); err != nil {
@@ -688,6 +688,10 @@ func (ig *IgnitionGenerator) buildLiveIgnition(targetIgnition *igntypes.Config, 
 	commonProvider := common.NewProvider(zeroTrust)
 	if err := igncontent.AddContent(liveIgnition, commonProvider); err != nil {
 		return nil, fmt.Errorf("failed to add common content: %w", err)
+	}
+
+	if mtu != 1500 {
+		ignition.EnableMTU(liveIgnition, mtu)
 	}
 
 	// Encode target ignition (gzip + base64)
