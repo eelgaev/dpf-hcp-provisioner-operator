@@ -18,6 +18,7 @@ package dpuservicetemplate
 
 import (
 	"context"
+	"reflect"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	dpuservicev1alpha1 "github.com/nvidia/doca-platform/api/dpuservice/v1alpha1"
+	dpuprovisioningv1alpha1 "github.com/nvidia/doca-platform/api/provisioning/v1alpha1"
 	provisioningv1alpha1 "github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/api/v1alpha1"
 	"github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/internal/common"
 )
@@ -50,6 +52,7 @@ type DPUServiceTemplateReconciler struct {
 
 // +kubebuilder:rbac:groups=svc.dpu.nvidia.com,resources=dpuservicetemplates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=svc.dpu.nvidia.com,resources=dpudeployments,verbs=get;list;watch
+// +kubebuilder:rbac:groups=provisioning.dpu.nvidia.com,resources=dpuclusters,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.openshift.io,resources=clusterversions,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch,namespace=openshift-config
@@ -142,6 +145,13 @@ func (r *DPUServiceTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error 
 			handler.EnqueueRequestsFromMapFunc(r.dpuDeploymentToNamespace),
 		).
 		Watches(
+			&dpuprovisioningv1alpha1.DPUCluster{},
+			handler.EnqueueRequestsFromMapFunc(r.dpuClusterToNamespace),
+			// Only creation, deletion, and label changes affect which
+			// DPUDeployments target a DPUCluster; status-only updates do not.
+			builder.WithPredicates(dpuClusterPredicate()),
+		).
+		Watches(
 			&appsv1.DaemonSet{},
 			handler.EnqueueRequestsFromMapFunc(r.toAllProvisionerNamespaces),
 			// We only care about the OVN DaemonSet
@@ -220,6 +230,30 @@ func (r *DPUServiceTemplateReconciler) allProvisionerDPUClusterNamespaces(ctx co
 	return requests
 }
 
+// dpuClusterToNamespace maps a DPUCluster event to a reconcile request keyed
+// by the DPUCluster namespace, which is the reconcile key for this controller.
+func (r *DPUServiceTemplateReconciler) dpuClusterToNamespace(_ context.Context, obj client.Object) []reconcile.Request {
+	return []reconcile.Request{
+		{NamespacedName: types.NamespacedName{Name: obj.GetNamespace()}},
+	}
+}
+
+// dpuClusterPredicate passes DPUCluster events that can change which
+// DPUDeployments target the cluster: creation, deletion, and label changes.
+// Labels are an input to dpuClusterSelector matching; the rest of the object
+// is not.
+func dpuClusterPredicate() predicate.Predicate {
+	labelsChanged := func(oldObj, newObj client.Object) bool {
+		return !reflect.DeepEqual(oldObj.GetLabels(), newObj.GetLabels())
+	}
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return true },
+		UpdateFunc:  func(e event.UpdateEvent) bool { return labelsChanged(e.ObjectOld, e.ObjectNew) },
+		DeleteFunc:  func(e event.DeleteEvent) bool { return true },
+		GenericFunc: func(e event.GenericEvent) bool { return false },
+	}
+}
+
 // templateToNamespace maps a DPUServiceTemplate event to a reconcile request.
 // This controller reconciles all templates in a namespace at once, so the reconcile
 // key is the namespace name (not an individual template name).
@@ -252,6 +286,13 @@ func (r *DPUServiceTemplateReconciler) dpuDeploymentToNamespace(ctx context.Cont
 		if _, ok := seenNamespacesSet[ns]; ok {
 			continue
 		}
+		if ns == dpuDeployment.Namespace && hasServiceTemplateReferences(dpuDeployment) {
+			seenNamespacesSet[ns] = struct{}{}
+			requests = append(requests, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: ns},
+			})
+			continue
+		}
 		targets, err := common.DPUDeploymentTargetsProvisioner(ctx, r.Client, dpuDeployment, p)
 		if err != nil {
 			log.V(1).Info("Cannot check DPUDeployment targeting", "provisioner", p.Name, "error", err)
@@ -266,6 +307,15 @@ func (r *DPUServiceTemplateReconciler) dpuDeploymentToNamespace(ctx context.Cont
 		})
 	}
 	return requests
+}
+
+func hasServiceTemplateReferences(dpuDeployment *dpuservicev1alpha1.DPUDeployment) bool {
+	for _, service := range dpuDeployment.Spec.Services {
+		if service.ServiceTemplate != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func overridesConfigMapPredicate(operatorNamespace string) predicate.Predicate {

@@ -196,6 +196,20 @@ func newTestDPUDeployment(name, namespace string) *dpuservicev1alpha1.DPUDeploym
 				BFB:    ptr.To("bfb"),
 				Flavor: ptr.To("flavor"),
 			},
+			Services: map[string]dpuservicev1alpha1.DPUDeploymentServiceConfiguration{
+				"ovn": {
+					ServiceTemplate:      "ovn",
+					ServiceConfiguration: "ovn",
+				},
+				"doca-telemetry-service": {
+					ServiceTemplate:      "doca-telemetry-service",
+					ServiceConfiguration: "doca-telemetry-service",
+				},
+				"hbn": {
+					ServiceTemplate:      "hbn",
+					ServiceConfiguration: "hbn",
+				},
+			},
 		},
 	}
 }
@@ -244,6 +258,33 @@ var _ = Describe("DPUServiceTemplate Manager", func() {
 	})
 
 	Describe("EnsureTemplates", func() {
+		Context("when a managed template is terminating with the DPF finalizer", func() {
+			It("leaves the DPF finalizer untouched", func() {
+				prereqs := allPrereqs(x86OVNImage)
+				fakeClient = fake.NewClientBuilder().
+					WithScheme(scheme).
+					WithObjects(prereqs...).
+					WithStatusSubresource(prereqs[0]).
+					Build()
+				manager = dpuservicetemplate.NewDPUServiceTemplateManager(fakeClient, fakeClient, &fakeReleaseImageReader{image: arm64OVNImage}, testOperatorNamespace)
+
+				Expect(manager.EnsureTemplates(ctx, targetNamespace, &common.OperatorConfig{})).To(Succeed())
+
+				ovnKey := types.NamespacedName{Name: "ovn", Namespace: targetNamespace}
+				ovn := &dpuservicev1alpha1.DPUServiceTemplate{}
+				Expect(fakeClient.Get(ctx, ovnKey, ovn)).To(Succeed())
+				ovn.Finalizers = append(ovn.Finalizers, dpuservicev1alpha1.DPUDeploymentFinalizer)
+				Expect(fakeClient.Update(ctx, ovn)).To(Succeed())
+				Expect(fakeClient.Delete(ctx, ovn)).To(Succeed())
+
+				Expect(manager.EnsureTemplates(ctx, targetNamespace, &common.OperatorConfig{})).To(Succeed())
+
+				Expect(fakeClient.Get(ctx, ovnKey, ovn)).To(Succeed())
+				Expect(ovn.DeletionTimestamp).NotTo(BeNil())
+				Expect(ovn.Finalizers).To(ContainElement(dpuservicev1alpha1.DPUDeploymentFinalizer))
+			})
+		})
+
 		Context("when all prerequisites are available", func() {
 			It("should create all three DPUServiceTemplates with the source annotation", func() {
 				prereqs := allPrereqs(x86OVNImage)
@@ -802,6 +843,56 @@ var _ = Describe("DPUServiceTemplate Manager", func() {
 			})
 		})
 
+		Context("when a DPUDeployment references one managed template", func() {
+			It("keeps the referenced template and deletes unreferenced managed templates", func() {
+				ovn := newManagedTemplate("ovn", targetNamespace)
+				hbn := newManagedTemplate("hbn", targetNamespace)
+				dd := newTestDPUDeployment("dd", targetNamespace)
+				dd.Spec.Services = map[string]dpuservicev1alpha1.DPUDeploymentServiceConfiguration{
+					"ovn": {ServiceTemplate: "ovn", ServiceConfiguration: "ovn"},
+				}
+
+				fakeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(ovn, hbn, dd).Build()
+				manager = dpuservicetemplate.NewDPUServiceTemplateManager(fakeClient, fakeClient, &fakeReleaseImageReader{image: arm64OVNImage}, testOperatorNamespace)
+
+				Expect(manager.DeleteTemplates(ctx, targetNamespace)).To(Succeed())
+
+				Expect(fakeClient.Get(ctx, types.NamespacedName{Name: "ovn", Namespace: targetNamespace}, &dpuservicev1alpha1.DPUServiceTemplate{})).To(Succeed())
+				err := fakeClient.Get(ctx, types.NamespacedName{Name: "hbn", Namespace: targetNamespace}, &dpuservicev1alpha1.DPUServiceTemplate{})
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			})
+		})
+
+		Context("when multiple DPUDeployments reference a template", func() {
+			It("keeps it until the last reference is gone", func() {
+				ovn := newManagedTemplate("ovn", targetNamespace)
+				dd1 := newTestDPUDeployment("dd1", targetNamespace)
+				dd2 := newTestDPUDeployment("dd2", targetNamespace)
+				fakeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(ovn, dd1, dd2).Build()
+				manager = dpuservicetemplate.NewDPUServiceTemplateManager(fakeClient, fakeClient, &fakeReleaseImageReader{image: arm64OVNImage}, testOperatorNamespace)
+
+				Expect(manager.DeleteTemplates(ctx, targetNamespace)).To(Succeed())
+				Expect(fakeClient.Delete(ctx, dd1)).To(Succeed())
+				Expect(manager.DeleteTemplates(ctx, targetNamespace)).To(Succeed())
+
+				Expect(fakeClient.Get(ctx, types.NamespacedName{Name: "ovn", Namespace: targetNamespace}, &dpuservicev1alpha1.DPUServiceTemplate{})).To(Succeed())
+			})
+		})
+
+		Context("when a DPUDeployment in another namespace references the same template name", func() {
+			It("does not block deletion in this namespace", func() {
+				ovn := newManagedTemplate("ovn", targetNamespace)
+				dd := newTestDPUDeployment("dd", "other-namespace")
+				fakeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(ovn, dd).Build()
+				manager = dpuservicetemplate.NewDPUServiceTemplateManager(fakeClient, fakeClient, &fakeReleaseImageReader{image: arm64OVNImage}, testOperatorNamespace)
+
+				Expect(manager.DeleteTemplates(ctx, targetNamespace)).To(Succeed())
+
+				err := fakeClient.Get(ctx, types.NamespacedName{Name: "ovn", Namespace: targetNamespace}, &dpuservicev1alpha1.DPUServiceTemplate{})
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			})
+		})
+
 		Context("when no templates exist", func() {
 			It("should succeed immediately (idempotent)", func() {
 				fakeClient = fake.NewClientBuilder().
@@ -889,7 +980,7 @@ var _ = Describe("DPUServiceTemplate Reconciler", func() {
 		}
 	}
 
-	It("should delete DPUServiceTemplates when the targeting DPUDeployment is being deleted", func() {
+	It("should keep DPUServiceTemplates while a deleting DPUDeployment still references them", func() {
 		setupReconciler(
 			newOperatorConfigCR(),
 			newTestDPUCluster(targetNamespace),
@@ -908,7 +999,7 @@ var _ = Describe("DPUServiceTemplate Reconciler", func() {
 			Name:      "ovn",
 			Namespace: targetNamespace,
 		}, ovnTemplate)
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("should create DPUServiceTemplates when the a DPUDeployment targets the DPUCluster", func() {
@@ -1022,7 +1113,7 @@ var _ = Describe("DPUServiceTemplate Reconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("should delete DPUServiceTemplates when no DPUDeployment targets the DPUCluster", func() {
+	It("should keep DPUServiceTemplates referenced by a DPUDeployment that does not target the DPUCluster", func() {
 		dd := newTestDPUDeployment(deploymentName, targetNamespace)
 		dd.Spec.DPUs.DPUSets = []dpuservicev1alpha1.DPUSet{{NameSuffix: "a", DPUClusterSelector: map[string]string{"env": "dev"}}}
 		setupReconciler(
@@ -1039,6 +1130,6 @@ var _ = Describe("DPUServiceTemplate Reconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		err = fakeClient.Get(ctx, types.NamespacedName{Name: "ovn", Namespace: targetNamespace}, &dpuservicev1alpha1.DPUServiceTemplate{})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		Expect(err).NotTo(HaveOccurred())
 	})
 })

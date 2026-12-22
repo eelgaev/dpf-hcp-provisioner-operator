@@ -118,11 +118,11 @@ func (m *DPUServiceTemplateManager) EnsureTemplates(ctx context.Context, namespa
 	return nil
 }
 
-// DeleteTemplates removes the three DPUServiceTemplate resources from the given namespace.
+// DeleteTemplates removes managed DPUServiceTemplates that no DPUDeployment references.
 func (m *DPUServiceTemplateManager) DeleteTemplates(ctx context.Context, namespace string) error {
 	log := logf.FromContext(ctx).WithValues("namespace", namespace)
 
-	log.Info("Deleting DPUServiceTemplates")
+	log.Info("Deleting unreferenced DPUServiceTemplates")
 
 	var list dpuservicev1alpha1.DPUServiceTemplateList
 	if err := m.client.List(ctx, &list,
@@ -132,7 +132,17 @@ func (m *DPUServiceTemplateManager) DeleteTemplates(ctx context.Context, namespa
 		return fmt.Errorf("listing managed DPUServiceTemplates in %s: %w", namespace, err)
 	}
 
+	var deployments dpuservicev1alpha1.DPUDeploymentList
+	if err := m.apiReader.List(ctx, &deployments, client.InNamespace(namespace)); err != nil {
+		return fmt.Errorf("listing DPUDeployments in %s: %w", namespace, err)
+	}
+	referenced := referencedServiceTemplates(deployments.Items)
+
 	for i := range list.Items {
+		if _, ok := referenced[list.Items[i].Name]; ok {
+			log.Info("Skipping DPUServiceTemplate referenced by a DPUDeployment", "name", list.Items[i].Name)
+			continue
+		}
 		log.Info("Deleting DPUServiceTemplate", "name", list.Items[i].Name)
 		if err := m.client.Delete(ctx, &list.Items[i]); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("deleting DPUServiceTemplate %s/%s: %w", namespace, list.Items[i].Name, err)
@@ -141,6 +151,18 @@ func (m *DPUServiceTemplateManager) DeleteTemplates(ctx context.Context, namespa
 
 	log.Info("DPUServiceTemplate cleanup complete")
 	return nil
+}
+
+func referencedServiceTemplates(deployments []dpuservicev1alpha1.DPUDeployment) map[string]struct{} {
+	referenced := make(map[string]struct{})
+	for i := range deployments {
+		for _, service := range deployments[i].Spec.Services {
+			if service.ServiceTemplate != "" {
+				referenced[service.ServiceTemplate] = struct{}{}
+			}
+		}
+	}
+	return referenced
 }
 
 // getDPUServiceTemplateValuesForCurrentDPF determines the running DPF major.minor version and
