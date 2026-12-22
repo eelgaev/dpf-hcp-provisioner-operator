@@ -286,6 +286,13 @@ func (r *DPUServiceTemplateReconciler) dpuDeploymentToNamespace(ctx context.Cont
 		if _, ok := seenNamespacesSet[ns]; ok {
 			continue
 		}
+		if ns == dpuDeployment.Namespace && hasServiceTemplateReferences(dpuDeployment) {
+			seenNamespacesSet[ns] = struct{}{}
+			requests = append(requests, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: ns},
+			})
+			continue
+		}
 		targets, err := common.DPUDeploymentTargetsProvisioner(ctx, r.Client, dpuDeployment, p)
 		if err != nil {
 			log.V(1).Info("Cannot check DPUDeployment targeting", "provisioner", p.Name, "error", err)
@@ -300,6 +307,15 @@ func (r *DPUServiceTemplateReconciler) dpuDeploymentToNamespace(ctx context.Cont
 		})
 	}
 	return requests
+}
+
+func hasServiceTemplateReferences(dpuDeployment *dpuservicev1alpha1.DPUDeployment) bool {
+	for _, service := range dpuDeployment.Spec.Services {
+		if service.ServiceTemplate != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func overridesConfigMapPredicate(operatorNamespace string) predicate.Predicate {

@@ -21,11 +21,15 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	dpuservicev1alpha1 "github.com/nvidia/doca-platform/api/dpuservice/v1alpha1"
 	dpuprovisioningv1alpha1 "github.com/nvidia/doca-platform/api/provisioning/v1alpha1"
+	provisioningv1alpha1 "github.com/rh-ecosystem-edge/dpf-hcp-provisioner-operator/api/v1alpha1"
 )
 
 func dpuCluster(namespace string, labels map[string]string) *dpuprovisioningv1alpha1.DPUCluster {
@@ -120,5 +124,56 @@ func TestDPUClusterToNamespace(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != want[0] {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestDPUDeploymentToNamespaceReferenceCleanup(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := provisioningv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := dpuservicev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := dpuprovisioningv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+
+	provisioner := &provisioningv1alpha1.DPFHCPProvisioner{
+		ObjectMeta: metav1.ObjectMeta{Name: "p"},
+		Spec: provisioningv1alpha1.DPFHCPProvisionerSpec{
+			DPUClusterRef: provisioningv1alpha1.DPUClusterReference{Name: "cluster", Namespace: "ns"},
+		},
+	}
+	cluster := &dpuprovisioningv1alpha1.DPUCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "ns", Labels: map[string]string{"env": "prod"}},
+	}
+	oldDeployment := &dpuservicev1alpha1.DPUDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "dd", Namespace: "ns"},
+		Spec: dpuservicev1alpha1.DPUDeploymentSpec{
+			DPUs: dpuservicev1alpha1.DPUs{
+				DPUSets: []dpuservicev1alpha1.DPUSet{{
+					NameSuffix:         "a",
+					DPUClusterSelector: map[string]string{"env": "dev"},
+				}},
+			},
+			Services: map[string]dpuservicev1alpha1.DPUDeploymentServiceConfiguration{
+				"ovn": {ServiceTemplate: "ovn", ServiceConfiguration: "ovn"},
+			},
+		},
+	}
+	newDeployment := oldDeployment.DeepCopy()
+	newDeployment.Spec.Services = nil
+
+	r := &DPUServiceTemplateReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provisioner, cluster).Build(),
+	}
+
+	want := []reconcile.Request{{NamespacedName: types.NamespacedName{Name: "ns"}}}
+	if got := r.dpuDeploymentToNamespace(context.Background(), oldDeployment); len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("old deployment: got %v, want %v", got, want)
+	}
+	if got := r.dpuDeploymentToNamespace(context.Background(), newDeployment); len(got) != 0 {
+		t.Fatalf("new deployment: got %v, want no requests", got)
 	}
 }
